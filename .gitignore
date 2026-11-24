@@ -26,3 +26,7 @@ signing/
 # 签名材料备份（本地保险柜：keystore + base64 + 密码说明，绝不入库）
 signing/backup/
 *.b64
+
+# 本地工作文档 —— 写给自己看的过程记录，不对外发布
+# issue-5-unlock-plan.md：issue #5 的排查过程、方案与多轮审计结论
+docs/issue-5-unlock-plan.md
