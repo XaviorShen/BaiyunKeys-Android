@@ -30,3 +30,9 @@ signing/backup/
 # 本地工作文档 —— 写给自己看的过程记录，不对外发布
 # issue-5-unlock-plan.md：issue #5 的排查过程、方案与多轮审计结论
 docs/issue-5-unlock-plan.md
+
+# 本地工作区 —— 排查 / 验证用的东西，属于本项目但不需要入库
+# refs/  参考实现克隆（RinkTika、SafeBaiyun、小程序、yy1643、网页版抓取）
+# tools/ adb 驱动脚本等一次性工具
+# shots/ 真机 / 模拟器验证截图
+.local/
