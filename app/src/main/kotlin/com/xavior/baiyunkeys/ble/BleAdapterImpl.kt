@@ -160,6 +160,9 @@ class BleAdapterImpl(private val context: Context) : BleAdapter {
      *
      * `device.name` 在 API 31+ 需要 BLUETOOTH_CONNECT：扫描前 [ensureScanPermission] 已经查过，
      * 且这里还套了 `runCatching`（个别机型会抛 SecurityException）。
+     *
+     * [ScanHit.serviceUuids] 取自广告里声明的服务 UUID——白云门禁的广播普遍带本系列专用的
+     * 厂商服务 UUID，编排器拿它就能在「没有名字、地址也对不上」时认出这台设备是门锁。
      */
     @SuppressLint("MissingPermission")
     private fun ScanResult.toHit(): ScanHit = ScanHit(
@@ -167,6 +170,7 @@ class BleAdapterImpl(private val context: Context) : BleAdapter {
         name = scanRecord?.deviceName ?: runCatching { device.name }.getOrNull(),
         rssi = rssi,
         manufacturerData = scanRecord?.manufacturerData(),
+        serviceUuids = scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList(),
     )
 
     /**

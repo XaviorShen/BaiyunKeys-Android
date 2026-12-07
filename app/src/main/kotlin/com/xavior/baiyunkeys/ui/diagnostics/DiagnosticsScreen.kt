@@ -5,6 +5,7 @@ import android.location.LocationManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +46,7 @@ import com.baiyunkeys.core.model.MacOrigin
 import com.baiyunkeys.core.protocol.BleProtocol
 import com.baiyunkeys.core.unlock.BleState
 import com.baiyunkeys.core.unlock.DeviceMatcher
+import com.baiyunkeys.core.unlock.LockAdvertisement
 import com.baiyunkeys.core.unlock.MatchTier
 import com.baiyunkeys.core.unlock.ScanHit
 import com.baiyunkeys.core.unlock.SettingsTarget
@@ -321,7 +324,22 @@ private fun DeviceRow(hit: ScanHit, matchLabel: String?, onBind: (() -> Unit)?) 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(hit.name ?: "（未命名）", color = palette.textPrimary, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(hit.name ?: "（未命名）", color = palette.textPrimary, fontSize = 13.sp)
+                // 广告里带了白云门锁的厂商服务 UUID：不管名字在不在、地址对不对得上，它都是门锁
+                if (LockAdvertisement.isLock(hit)) {
+                    Text(
+                        " 门锁",
+                        color = palette.brand,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .border(1.dp, palette.brand, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
             Text("${hit.deviceId}   RSSI ${hit.rssi}", color = palette.textTertiary, fontSize = 11.sp)
         }
         if (matchLabel != null) {
@@ -385,7 +403,9 @@ private fun buildDiagnostics(
     appendLine("发现 ${hits.size} 台设备：")
     hits.sortedByDescending { it.rssi }.forEach { hit ->
         val match = selected?.let { door -> DeviceMatcher.matchTier(hit, door)?.label ?: "✗" }.orEmpty()
-        appendLine("- ${hit.name ?: "（未命名）"} | ${hit.deviceId} | RSSI ${hit.rssi} $match")
+        // 写明是靠什么认出来的：iBeacon 的误报面比服务 UUID 宽，贴到 issue 里时这个区别很有用
+        val lock = LockAdvertisement.reason(hit)?.let { "［门锁·$it］" } ?: ""
+        appendLine("- ${hit.name ?: "（未命名）"} | ${hit.deviceId} | RSSI ${hit.rssi} $lock$match")
     }
 }
 

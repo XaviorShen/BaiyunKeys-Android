@@ -177,7 +177,8 @@ class UnlockOrchestratorTest {
 
         assertFalse(result.success)
         assertTrue(result.message, result.message.contains("没有发现任何蓝牙设备"))
-        assertEquals(1, r.adapter.scanCalls)
+        // 两段扫描：按服务过滤的一段没看到设备（夹具设备没带服务 UUID），回退不过滤的一段也没有
+        assertEquals(2, r.adapter.scanCalls)
         // 直连优先：扫描之前先有一次失败的直连尝试
         assertEquals(1, r.adapter.connectedTo.size)
     }

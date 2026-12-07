@@ -1,5 +1,6 @@
 package com.baiyunkeys.core.unlock
 
+import com.baiyunkeys.core.protocol.BleUuids
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,12 +32,18 @@ data class ScanFilter(val serviceUuids: List<UUID> = emptyList()) {
  *
  * Android 的 [deviceId] 就是 `BluetoothDevice.address`（MAC），这是相对 iOS 的结构性优势：
  * 可以先用 MAC 精确匹配，匹配不到再看蓝牙名 / 厂商数据。
+ *
+ * [serviceUuids] 是广播里声明的服务 UUID（可能为空）：
+ * 白云门禁的广播普遍带本系列专用的厂商服务 UUID（见 [BleUuids.VENDOR_SERVICES]），
+ * 拿它就能在不知道地址、没有名字的情况下认出「这台设备是门锁」——
+ * 社区的几个实现（SafeBaiyun / RinkTika / 微信小程序版 / 网页版）扫描时都按这些 UUID 过滤。
  */
 data class ScanHit(
     val deviceId: String,
     val name: String?,
     val rssi: Int,
     val manufacturerData: ByteArray? = null,
+    val serviceUuids: List<UUID> = emptyList(),
 ) {
     // data class + ByteArray：手写 equals/hashCode，避免数组引用比较
     override fun equals(other: Any?): Boolean {
@@ -45,6 +52,7 @@ data class ScanHit(
         return deviceId == other.deviceId &&
             name == other.name &&
             rssi == other.rssi &&
+            serviceUuids == other.serviceUuids &&
             (manufacturerData?.contentEquals(other.manufacturerData)
                 ?: (other.manufacturerData == null))
     }
@@ -53,6 +61,7 @@ data class ScanHit(
         var result = deviceId.hashCode()
         result = 31 * result + (name?.hashCode() ?: 0)
         result = 31 * result + rssi
+        result = 31 * result + serviceUuids.hashCode()
         result = 31 * result + (manufacturerData?.contentHashCode() ?: 0)
         return result
     }

@@ -4,6 +4,7 @@ import com.baiyunkeys.core.hex.Hex
 import com.baiyunkeys.core.model.DoorConfig
 import com.baiyunkeys.core.model.MacOrigin
 import com.baiyunkeys.core.protocol.BleProtocol
+import com.baiyunkeys.core.protocol.BleUuids
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -38,7 +39,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 顺序是「缓存地址 → 门禁 MAC → 扫描」：
  * - 缓存地址：上次连上的设备，沿用现有的 8 秒预算；
  * - 门禁 MAC：用 [UnlockTimeouts.directConnectMs]，并跳过占位地址和按蓝牙名反推的 `00:0X:` 地址；
- * - 扫描：直连失败后的兜底，匹配规则不变。
+ * - 扫描：直连失败后的兜底。先按门锁服务 UUID 过滤（灭屏时也有效），一无所获再不过滤扫一遍；
+ *   名字 / MAC 都匹配不上时，若附近有**唯一**一台被识别为门锁的设备而这条门禁的 MAC
+ *   本来就不可靠（推导值 / 占位），直接连它并学习真实地址（[LockAdvertisement]）。
+ *   识别看两条：广告带厂商服务 UUID，或带 iBeacon 格式的厂商数据（部分门锁待机时只有后者）。
  *
  * 快速模式不直连（要按现场信号挑最近的门禁）；静默模式只认缓存地址，与 iOS 一致。
  *
@@ -288,10 +292,26 @@ class UnlockOrchestrator(
         // ② 静默模式只走直连，不进扫描
         if (options.silent) return Outcome.SilentAbort("静默模式无缓存设备，跳过")
 
-        // ③ 扫描
-        val match = when (val step = scanFor(request, options)) {
+        // ③ 扫描：先按门锁服务 UUID 过滤（灭屏时也有效），一无所获再不过滤扫一遍
+        val step = scanFor(request, options)
+        val match = when (step) {
             is ScanStep.Hit -> step.match
-            is ScanStep.Miss -> return Outcome.Retryable(scanMissMessage(step.seen, quick = request is Request.AnyOf))
+            is ScanStep.Miss -> when (val candidate = lockCandidateFor(step, request)) {
+                // 门锁识别：没有名字、地址也对不上时，广播里的厂商服务 UUID 仍能认出门锁。
+                // 单门锁模式下附近只有一台门锁 → 直接连它；多台不猜（见 lockCandidateFor）。
+                is LockCandidate.Connect -> {
+                    log(
+                        "没有匹配的广播，但附近只有一台白云门锁（${candidate.hit.deviceId}）在广播，" +
+                            "识别依据：${LockAdvertisement.reason(candidate.hit)}，" +
+                            "尝试直接连接它并学习真实地址",
+                    )
+                    ScanMatch(request.primaryDoor, candidate.hit)
+                }
+                is LockCandidate.Reject -> return Outcome.ProtocolFailure(candidate.message)
+                null -> return Outcome.Retryable(
+                    scanMissMessage(step.seen, quick = request is Request.AnyOf, step.lockHits),
+                )
+            }
         }
         if (request is Request.AnyOf) {
             log("快速模式命中：${match.door.displayName}（RSSI ${match.hit.rssi}）")
@@ -315,48 +335,133 @@ class UnlockOrchestrator(
     private suspend fun scanFor(request: Request, options: UnlockOptions): ScanStep {
         _phase.value = UnlockPhase.Scanning
         _statusText.value = if (request is Request.AnyOf) "正在搜索附近门禁…" else "正在搜索门锁…"
+
+        // 调用方显式指定了过滤（后台服务模式）就照它的来；否则先按门锁服务 UUID 过滤——
+        // 好处有二：带过滤的扫描在灭屏时不被系统挂起；过滤本身顺带完成「这台设备是门锁」的识别。
         if (options.scanFilter.isEmpty) {
-            log("开始扫描（不按服务过滤，靠蓝牙名 / MAC 匹配），超时 ${options.scanTimeoutMs / 1000}s")
-        } else {
-            log("开始扫描（服务 UUID 过滤，后台模式），超时 ${options.scanTimeoutMs / 1000}s")
+            // 第一段（按服务过滤）只是探路：它更快、灭屏也不挂起，但不保证每台门锁的广播
+            // 都带服务 UUID——只发 iBeacon 的门锁在它眼里根本不存在。所以它看到第一台门锁
+            // 就收工（几乎不耗时），后面一律交给不过滤的确认段；确认段拿完整的用户超时——
+            // 认门锁靠的是它，不能因为前面等过就缩水。总时长仍约等于一个完整的用户超时。
+            val probeMs = options.scanTimeoutMs / 2
+            val first = doScan(
+                request, options, VENDOR_SCAN_FILTER, "按白云门锁服务 UUID 探路",
+                timeoutMs = probeMs, stopAtFirstLock = true,
+            )
+            if (first is ScanStep.Miss && first.seen == 0 && first.lockHits.isEmpty()) {
+                // 探路段一无所获：可能是门锁没在广播，也可能是部分手机的栈对服务过滤支持不好，
+                // 或门锁待机时只剩不含服务 UUID 的广播。改为不过滤再扫一轮（不需要用户手动切模式）。
+                log("按服务 UUID 过滤的扫描没有发现任何设备，改为不过滤再扫一遍", LogLevel.WARN)
+                return doScan(request, options, ScanFilter.None, "不按服务过滤", timeoutMs = options.scanTimeoutMs)
+            }
+            if (first is ScanStep.Miss) {
+                // 探路段看到了门锁但没有匹配上。不能直接把它当成「附近唯一的那台」——
+                // 过滤器看不到只发 iBeacon 的门锁，所谓「唯一」只是「探路段里的唯一」。
+                // 补一段不过滤的扫描，让盲区里的门锁有机会被数进来，再决定连还是拒绝。
+                log("探路段看到了门锁，但过滤器看不到只发 iBeacon 的门锁，改为不过滤再扫一遍确认", LogLevel.WARN)
+                return doScan(request, options, ScanFilter.None, "不按服务过滤", timeoutMs = options.scanTimeoutMs)
+            }
+            return first
         }
+        return doScan(request, options, options.scanFilter, "服务 UUID 过滤，后台模式", timeoutMs = options.scanTimeoutMs)
+    }
+
+    private suspend fun doScan(
+        request: Request,
+        options: UnlockOptions,
+        filter: ScanFilter,
+        label: String,
+        timeoutMs: Long,
+        /** 见 [scanFor]：探路段看到第一台门锁就收工，把剩下的时间留给确认段。 */
+        stopAtFirstLock: Boolean = false,
+    ): ScanStep {
+        log("开始扫描（$label，靠蓝牙名 / MAC 匹配），超时 ${timeoutMs / 1000}s")
 
         val seen = HashSet<String>()
-        val match = withTimeoutOrNull(options.scanTimeoutMs) {
-            ble.scan(options.scanFilter, allowDuplicates = false)
-                .mapNotNull { hit ->
-                    val firstSighting = seen.add(hit.deviceId)
-                    // 逐设备的日志只记前几台：周围设备一多，开头的行会被刷掉，而那正是排查要看的
-                    if (firstSighting && seen.size <= MAX_LISTED_DEVICES) {
-                        log("发现设备 ${hit.name ?: "未知"} RSSI=${hit.rssi}", LogLevel.DEBUG)
+        val lockHits = LinkedHashMap<String, ScanHit>()
+        // 探路段的任务只是「附近有没有门锁」：看到第一台就收工，把剩下的时间留给确认段。
+        // 这让它几乎不耗时，总时长仍约等于一个完整的用户超时。
+        // 注意它仍然返回 Miss——收工不等于匹配，回退与否由 scanFor 决定。
+        val match = try {
+            withTimeoutOrNull(timeoutMs) {
+                ble.scan(filter, allowDuplicates = false)
+                    .mapNotNull { hit ->
+                        val firstSighting = seen.add(hit.deviceId)
+                        // 逐设备的日志只记前几台：周围设备一多，开头的行会被刷掉，而那正是排查要看的
+                        if (firstSighting && seen.size <= MAX_LISTED_DEVICES) {
+                            log("发现设备 ${hit.name ?: "未知"} RSSI=${hit.rssi}", LogLevel.DEBUG)
+                        }
+                        if (firstSighting && LockAdvertisement.isLock(hit)) {
+                            lockHits[hit.deviceId] = hit
+                        }
+                        // 先看是不是确定的匹配：名字 / MAC 对上了就是它，不需要再往下扫，
+                        // 也**不能**在这里提前收工——探路段的收工只针对「看见门锁但没认出是哪台」
+                        val door = when (request) {
+                            is Request.Single -> request.door.takeIf { DeviceMatcher.matches(hit, it) }
+                            is Request.Cached -> request.door.takeIf { DeviceMatcher.matches(hit, it) }
+                            is Request.AnyOf -> request.pool.firstOrNull { DeviceMatcher.matches(hit, it) }
+                        }
+                        if (door != null) return@mapNotNull ScanMatch(door, hit)
+                        // 看见了门锁、但名字和 MAC 都没对上：探路段的任务已经完成
+                        //（「附近有没有门锁」有答案了），不必把剩下的超时耗完
+                        if (stopAtFirstLock && lockHits.isNotEmpty()) throw ProbeDone
+                        null
                     }
-                    val door = when (request) {
-                        is Request.Single -> request.door.takeIf { DeviceMatcher.matches(hit, it) }
-                        is Request.Cached -> request.door.takeIf { DeviceMatcher.matches(hit, it) }
-                        is Request.AnyOf -> request.pool.firstOrNull { DeviceMatcher.matches(hit, it) }
-                    }
-                    if (door == null) null else ScanMatch(door, hit)
-                }
-                .firstOrNull()
+                    .firstOrNull()
+            }
+        } catch (_: ProbeDone) {
+            null
         }
         return if (match == null) {
             log("扫描结束：发现 ${seen.size} 台设备，没有匹配的", LogLevel.WARN)
-            ScanStep.Miss(seen.size)
+            ScanStep.Miss(seen.size, lockHits.values.toList())
         } else {
             ScanStep.Hit(match)
+        }
+    }
+
+    /** 探路段看到第一台门锁时用它提前收工（只在 [doScan] 内部抛与接）。 */
+    private object ProbeDone : RuntimeException(null, null, false, false)
+
+    /**
+     * 扫描没匹配上之后，看「门锁识别」能不能补位（issue #5 的最后一块）。
+     *
+     * 只对**单门锁**请求、且这条门禁的地址**本来就不可靠**（MAC 是按蓝牙名反推的、或占位地址——
+     * 换句话说「地址匹配」这条路从一开始就不可能命中）才启用；地址可靠（真实 MAC）的门禁，
+     * 广播里地址对不上就是「不是这台门锁」，不该去猜。
+     *
+     * 返回 null 表示不补位，走普通的「扫到但没匹配」文案。
+     */
+    private fun lockCandidateFor(step: ScanStep.Miss, request: Request): LockCandidate? {
+        if (request !is Request.Single) return null
+        val door = request.door
+        val addressReliable =
+            !MacOrigin.looksDerivedFromName(door.mac, door.bluetoothName) && isConnectableAddress(door.mac)
+        if (addressReliable) return null
+
+        val locks = step.lockHits
+        return when {
+            locks.isEmpty() -> null
+            locks.size == 1 -> LockCandidate.Connect(locks.first())
+            else -> LockCandidate.Reject(
+                "附近有 ${locks.size} 台白云门锁在广播，无法确定哪台是「${door.displayName}」。" +
+                    "请到「配置 → 打开扫描面板」绑定其中一台，或补填真实 MAC",
+            )
         }
     }
 
     /**
      * 没扫到门锁时，按「一台设备都没看到」还是「看到了但都不匹配」给不同的提示。
      * [quick] 为 true 时是在候选池里找，不能说「这条门禁」。
+     * [locks] 是其中被识别为白云门锁的设备——带上它，「门锁在不在、有几台」一眼可见。
      */
-    private fun scanMissMessage(seen: Int, quick: Boolean): String {
+    private fun scanMissMessage(seen: Int, quick: Boolean, locks: List<ScanHit>): String {
         if (seen == 0) {
             return "附近没有发现任何蓝牙设备，请靠近门锁。若仍失败，部分机型需要打开系统定位服务才能扫描"
         }
         val what = if (quick) "候选里的任何一条门禁" else "这条门禁"
-        return "发现 $seen 台蓝牙设备，但没有一台与${what}匹配。可以到「配置 → 打开扫描面板」手动选择门锁"
+        val lockNote = if (locks.isNotEmpty()) "（其中 ${locks.size} 台是白云门锁）" else ""
+        return "发现 $seen 台蓝牙设备$lockNote，但没有一台与${what}匹配。可以到「配置 → 打开扫描面板」手动选择门锁"
     }
 
     /**
@@ -660,10 +765,19 @@ class UnlockOrchestrator(
 
     private data class ScanMatch(val door: DoorConfig, val hit: ScanHit)
 
-    /** 扫描这一步的结果：命中了，或没命中（带上一共看到几台设备）。 */
+    /** 扫描这一步的结果：命中了，或没命中（带上一共看到几台设备、其中几台被识别为门锁）。 */
     private sealed interface ScanStep {
         data class Hit(val match: ScanMatch) : ScanStep
-        data class Miss(val seen: Int) : ScanStep
+        data class Miss(val seen: Int, val lockHits: List<ScanHit>) : ScanStep
+    }
+
+    /** 扫描没匹配上时，「门锁识别」给出的补位动作。 */
+    private sealed interface LockCandidate {
+        /** 附近只有一台被识别为门锁的设备 → 连它（用这条门禁自己的参数握手）。 */
+        data class Connect(val hit: ScanHit) : LockCandidate
+
+        /** 附近多台门锁，无法确定是哪台 → 不猜，明说并引导手动绑定。 */
+        data class Reject(val message: String) : LockCandidate
     }
 
     private sealed interface ConnectResult {
@@ -690,5 +804,8 @@ class UnlockOrchestrator(
 
         /** 一次扫描里逐台写进日志的设备上限，超出的只计数。 */
         private const val MAX_LISTED_DEVICES = 8
+
+        /** 解锁扫描默认先用的过滤：只看白云门锁的厂商服务 UUID（见 [LockAdvertisement]）。 */
+        private val VENDOR_SCAN_FILTER = ScanFilter(BleUuids.VENDOR_SERVICES)
     }
 }

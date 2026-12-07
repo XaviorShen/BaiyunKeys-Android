@@ -92,7 +92,8 @@ class UnlockOrchestratorDirectTest {
         assertTrue(result.message, result.success)
         // 没有去连 00:00:AA:BB:CC:DD，只连了扫描到的真实地址
         assertEquals(listOf(realMac), r.adapter.connectedTo)
-        assertEquals(1, r.adapter.scanCalls)
+        // 两段扫描：第一段按服务 UUID 过滤（夹具的设备没带服务 UUID，看不见），第二段不过滤才看到
+        assertEquals(2, r.adapter.scanCalls)
         assertEquals(realMac, r.cache.cached["door_1"])
         // 日志里说明了为什么没有直连，贴日志就能看出走的是哪条路
         assertTrue(r.orchestrator.logs.value.any { it.text.contains("按蓝牙名推算") })
@@ -105,9 +106,9 @@ class UnlockOrchestratorDirectTest {
         val result = r.orchestrator.unlock(door())
 
         assertTrue(result.message, result.success)
-        // 一次直连失败 + 一次扫描后连上
+        // 一次直连失败 + 两段扫描（过滤段看不到无服务 UUID 的设备，回退段）后连上
         assertEquals(listOf(realMac, realMac), r.adapter.connectedTo)
-        assertEquals(1, r.adapter.scanCalls)
+        assertEquals(2, r.adapter.scanCalls)
         assertTrue(r.orchestrator.logs.value.any { it.text.contains("改为扫描") })
     }
 
@@ -126,7 +127,8 @@ class UnlockOrchestratorDirectTest {
         val result = r.orchestrator.unlock(door(), UnlockOptions(autoRetry = true, autoRetryCount = 2))
 
         assertFalse(result.success)
-        assertEquals(2, r.adapter.scanCalls)
+        // 每轮尝试两段扫描：第一次尝试 2 段 + 第二次尝试 2 段
+        assertEquals(4, r.adapter.scanCalls)
         // 第一次尝试：直连失败 1 次 + 扫描连上 1 次；第二次尝试：只有扫描连上 1 次
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
@@ -136,10 +138,10 @@ class UnlockOrchestratorDirectTest {
         val hits = mutableListOf(hit())
         val r = build(hits = hits, configure = { it.directUnsupported = setOf(realMac) })
 
-        assertTrue(r.orchestrator.unlock(door()).success) // 第一次：直连失败 → 扫描连上
+        assertTrue(r.orchestrator.unlock(door()).success) // 第一次：直连失败 → 两段扫描后连上
         assertTrue(r.orchestrator.unlock(door(cached = realMac)).success) // 冷却期内：不再先直连
 
-        assertEquals(2, r.adapter.scanCalls)
+        assertEquals(4, r.adapter.scanCalls)
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
 
@@ -157,7 +159,7 @@ class UnlockOrchestratorDirectTest {
         val second = r.orchestrator.unlock(door())
         assertTrue(second.message, second.success)
 
-        assertEquals(1, r.adapter.scanCalls) // 第二次没有扫描，直接连上了
+        assertEquals(2, r.adapter.scanCalls) // 第一次的两段扫描；第二次直连成功没有再扫描
         assertEquals(listOf(realMac, realMac), r.adapter.connectedTo)
     }
 
@@ -166,13 +168,13 @@ class UnlockOrchestratorDirectTest {
         val r = build(hits = listOf(hit()), configure = { it.directUnsupported = setOf(realMac) })
 
         assertTrue(r.orchestrator.unlock(door()).success) // 标记为不支持直连
-        assertEquals(1, r.adapter.scanCalls)
+        assertEquals(2, r.adapter.scanCalls) // 第一次解锁的两段扫描
 
         r.adapter.directUnsupported = emptySet() // 门锁恢复支持直连
         r.clock.nowMillis += UnlockOrchestrator.DIRECT_RETRY_COOLDOWN_MS + 1
         assertTrue(r.orchestrator.unlock(door()).success) // 冷却期过后重新直连
 
-        assertEquals(1, r.adapter.scanCalls) // 没有再扫描
+        assertEquals(2, r.adapter.scanCalls) // 第二次直连成功，没有再扫描
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
 
@@ -204,7 +206,7 @@ class UnlockOrchestratorDirectTest {
 
         assertTrue(r.orchestrator.unlockAny(listOf(door())).success)
 
-        assertEquals(1, r.adapter.scanCalls)
+        assertEquals(2, r.adapter.scanCalls)
         assertEquals(listOf(realMac), r.adapter.connectedTo)
     }
 
@@ -215,7 +217,7 @@ class UnlockOrchestratorDirectTest {
         assertTrue(r.orchestrator.unlock(door(mac = "02:00:00:00:00:00")).success)
 
         assertEquals(listOf(realMac), r.adapter.connectedTo)
-        assertEquals(1, r.adapter.scanCalls)
+        assertEquals(2, r.adapter.scanCalls)
     }
 
     @Test

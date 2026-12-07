@@ -125,6 +125,12 @@ class FakeBleAdapter(
         scanCalls++
         scanError?.let { throw it }
         for (hit in hits) {
+            // 模拟真实栈的过滤行为：按服务 UUID 过滤时，只有广告里带这些 UUID 的设备会被上报
+            if (filter.serviceUuids.isNotEmpty() &&
+                hit.serviceUuids.none { it in filter.serviceUuids }
+            ) {
+                continue
+            }
             seenViaScan += hit.deviceId
             emit(hit)
             delay(5)
