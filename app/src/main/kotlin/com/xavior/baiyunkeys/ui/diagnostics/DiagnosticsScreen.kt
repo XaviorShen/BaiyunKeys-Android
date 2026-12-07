@@ -197,7 +197,8 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             if (MacOrigin.looksDerivedFromName(door.mac, door.bluetoothName)) {
                 Text(
                     "当前门禁「${door.displayName}」的 MAC 是按蓝牙名反推的，不是真实地址，没法直连。" +
-                        "在下面找到门锁并「绑定」，或者补填真实 MAC。",
+                        "v1.2.0 起，只要附近只有一台白云门锁在广播，开锁时会自动认出它、连上并把真实地址学下来；" +
+                        "附近有多台或认不出来时，在下面找到门锁并「绑定」，或者补填真实 MAC。",
                     color = palette.danger,
                     fontSize = 12.sp,
                 )

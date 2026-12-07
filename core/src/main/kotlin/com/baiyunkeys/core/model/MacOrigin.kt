@@ -27,7 +27,8 @@ object MacOrigin {
         val derived = doors.count { looksDerivedFromName(it.mac, it.bluetoothName) }
         if (derived == 0) return null
         return "有 $derived 条门禁的 MAC 是按蓝牙名反推的（`00:0` 开头），不是真实地址。" +
-            "握手不受影响，但安卓版没法直接连接门锁，只能靠扫描和蓝牙名匹配。" +
+            "握手不受影响，但没法按地址直接连接。" +
+            "v1.2.0 起，附近只有一台白云门锁在广播时会自动认出并学到真实地址；" +
             "想更稳的话：到「配置 → 打开扫描面板」找到门锁后点「绑定」，或者补填真实 MAC。"
     }
 }

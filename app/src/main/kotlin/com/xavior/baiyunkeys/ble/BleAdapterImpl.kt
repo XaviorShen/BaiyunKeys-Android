@@ -214,6 +214,10 @@ class BleAdapterImpl(private val context: Context) : BleAdapter {
             session.connect()
             session
         } catch (first: Exception) {
+            // 重连前尽力清一次 GATT 缓存：对端服务表变过之后，系统缓存会让连接一直 133。
+            // 这是个 hidden API（BluetoothGatt.refresh），targetSdk 30 以上基本会被拦，
+            // 所以只做尽力而为——失败就照常走「关掉重连」这条路。
+            runCatching { session.refreshGattCache() }
             session.close()
             delay(GATT_RETRY_DELAY_MS)
             val retry = AndroidBleSession(context, device, timeoutMs)
@@ -301,6 +305,18 @@ internal class AndroidBleSession(
     @Volatile
     private var descriptorDeferred: CompletableDeferred<Unit>? = null
 
+    /**
+     * 连接是否被对端/系统断开过（[dropped]）。
+     *
+     * 门锁开完门常常主动挂断（GATT 状态 19 `STATUS_CONN_TERMINATE_PEER_USER`），
+     * 挂断后不会再有回执。编排器靠这个信号把「门已开但没回执」与「连着但不吭声」
+     * 区分开，避免误判失败后自动重试、把门再开一次。
+     */
+    @Volatile
+    private var peerDropped = false
+
+    override val dropped: Boolean get() = peerDropped
+
     private val subscribers = mutableMapOf<UUID, MutableList<(ByteArray) -> Unit>>()
 
     private val callback = object : BluetoothGattCallback() {
@@ -314,6 +330,9 @@ internal class AndroidBleSession(
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    // 只有「连上过之后又断开」才算对端掉线；我们自己 close() 引起的断开在
+                    // 回执阶段之后才发生，不会被读到
+                    if (connectDeferred?.isCompleted == true) peerDropped = true
                     val error = gattError(status)
                     connectDeferred?.completeExceptionally(error)
                     servicesDeferred?.completeExceptionally(error)
@@ -418,6 +437,21 @@ internal class AndroidBleSession(
         if (gatt == null) throw IllegalStateException("无法建立 GATT 连接")
         withTimeoutOrNull(connectTimeoutMs) { deferred.await() }
             ?: throw IllegalStateException("连接门锁超时")
+    }
+
+    /**
+     * 尽力清掉系统侧 GATT 缓存（`BluetoothGatt.refresh()`）。
+     *
+     * 对端服务表变过之后，陈旧缓存会让连接反复以 133 失败，官方实现就是靠这一步救回来的。
+     * 但 `refresh()` 是非公开 API，本 app 的 targetSdk 较高时反射会被 hidden-API 策略拦掉，
+     * 所以这里只做尽力而为：任何失败都忽略，连接照常走「关掉重连」。
+     */
+    fun refreshGattCache() {
+        val target = gatt ?: return
+        runCatching {
+            val method = target.javaClass.getMethod("refresh")
+            method.invoke(target)
+        }
     }
 
     override suspend fun findService(): ServiceDiscovery = opMutex.withLock {

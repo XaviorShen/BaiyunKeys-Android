@@ -599,13 +599,17 @@ class UnlockOrchestrator(
             _statusText.value = "已发送开锁指令，等待门锁响应…"
 
             // ④ 等回执
-            return awaitReceipt(notifications, door.key)
+            return awaitReceipt(notifications, door.key, session)
         } finally {
             notifications.close()
         }
     }
 
-    private suspend fun awaitReceipt(notifications: Channel<String>, productKey: String): Outcome {
+    private suspend fun awaitReceipt(
+        notifications: Channel<String>,
+        productKey: String,
+        session: BleSession,
+    ): Outcome {
         val processor = NotificationProcessor(productKey)
         var terminal: ProtocolEvent.Terminal? = null
 
@@ -624,7 +628,17 @@ class UnlockOrchestrator(
         } ?: false
 
         val result = terminal
-        if (!finished || result == null) return Outcome.Retryable("等待门锁回执超时")
+        if (finished && result == null) return Outcome.Retryable("等待门锁回执超时")
+        if (result == null) {
+            // 等不到回执时先看连接是不是已经断了：门锁开完门常常主动挂断（GATT 状态 19），
+            // 这种情况下门很可能已经开了。不能当成可重试失败——自动重试会把门再开一次。
+            if (session.dropped) {
+                return Outcome.ProtocolFailure(
+                    "门锁在回执前断开，门可能已经开了，请确认；未自动重试以免重复开门",
+                )
+            }
+            return Outcome.Retryable("等待门锁回执超时")
+        }
         return if (result.success) Outcome.Success(result.message) else Outcome.ProtocolFailure(result.message)
     }
 

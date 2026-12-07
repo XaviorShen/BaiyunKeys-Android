@@ -59,7 +59,9 @@ class FakeBleSession(
     var discovery: ServiceDiscovery = ServiceDiscovery.Found(TEST_SERVICE),
     var seed: ByteArray = TEST_SEED,
     var readError: Throwable? = null,
-    /** 收到写入后要「回」哪些帧。 */
+    /** 模拟门锁开完门主动挂断：置 true 后 [dropped] 为真。 */
+    override var dropped: Boolean = false,
+    /** 收到写入后要「回」哪些帧。必须放最后，调用方用尾随 lambda。 */
     var responder: ((ByteArray) -> List<String>)? = null,
 ) : BleSession {
 

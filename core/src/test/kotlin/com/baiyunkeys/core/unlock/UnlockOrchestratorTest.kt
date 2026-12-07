@@ -167,6 +167,33 @@ class UnlockOrchestratorTest {
     }
 
     @Test
+    fun peerDropBeforeReceiptIsNotRetriedToAvoidDoubleUnlock() = runTest {
+        // 门锁开完门主动挂断（GATT 19）：不会再送回执。此时门很可能已经开了，
+        // 不能当成可重试失败——否则自动重试会把门再开一次。
+        val session = FakeBleSession(
+            deviceId = "AA:BB:CC:DD:EE:FF",
+            responder = { emptyList() },
+            dropped = true,
+        )
+        val r = rig(
+            hits = listOf(hit()),
+            session = session,
+            timeouts = UnlockTimeouts(ackMs = 100),
+        )
+
+        val result = r.orchestrator.unlock(
+            door(),
+            UnlockOptions(autoRetry = true, autoRetryCount = 3),
+        )
+
+        assertFalse(result.success)
+        assertTrue(result.message, result.message.contains("可能已经开了"))
+        // 关键：不重试，只连了这一次
+        assertEquals(1, r.adapter.connectedTo.size)
+        assertEquals(1, r.history.records.size)
+    }
+
+    @Test
     fun scanTimeoutWithoutHitsIsRetryable() = runTest {
         val r = rig(hits = emptyList(), session = null)
 

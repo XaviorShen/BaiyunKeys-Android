@@ -87,6 +87,17 @@ sealed interface ServiceDiscovery {
 interface BleSession : AutoCloseable {
     val deviceId: String
 
+    /**
+     * 连接是否已被对端或系统断开。
+     *
+     * 门锁开完门常常**主动挂断**（Android 的 GATT 状态 19：`STATUS_CONN_TERMINATE_PEER_USER`），
+     * 挂断之后不会再送回执。没有这个信号时，编排器只能死等到回执超时，然后把
+     * 「门其实已经开了」误判成可重试失败——自动重试会把门再开一次。
+     *
+     * 默认 `false`：不支持观测的实现不必修改。
+     */
+    val dropped: Boolean get() = false
+
     suspend fun findService(): ServiceDiscovery
 
     /** 订阅通知特征；回调可能来自 BLE 线程，实现方负责切主线程或线程安全。 */
