@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.baiyunkeys.core.crypto.Sm2Gm
 import com.baiyunkeys.core.deeplink.UnlockCommand
+import com.baiyunkeys.core.unlock.ScanRequirement
 import com.baiyunkeys.core.deeplink.UnlockLink
 import com.baiyunkeys.core.model.DoorConfig
 import com.baiyunkeys.core.model.MacOrigin
@@ -279,17 +280,19 @@ private fun MainContent(container: AppContainer, settings: AppSettings) {
         container.update.checkOnLaunch()
     }
 
-    // ① 冷启动要一次权限：Android 10 没有定位权限就扫不到任何设备，Android 13 起没有通知权限
-    //    小组件开锁就没有任何回报。这个提示只能由用户点，没法在扫描流程里静默解决。
+    // ① 冷启动要一次权限：Android 12 起的「附近设备」，Android 13 起的通知（小组件开锁靠它回报）。
+    //    定位权限**只在真的可能用到扫描时才要**：库里全是真实 MAC 的门禁时，直连就能开锁，
+    //    没必要一进 App 就为定位打扰人（Android 11 及以下定位是扫描的硬前提，直连不是）。
     val context = LocalContext.current
     var askedPermission by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { }
     LaunchedEffect(Unit) {
-        if (!askedPermission && BlePermissions.startupMissing(context)) {
+        val needScan = ScanRequirement.anyNeedsScan(container.doors.state.value.items)
+        if (!askedPermission && BlePermissions.startupMissing(context, needScan)) {
             askedPermission = true
-            permissionLauncher.launch(BlePermissions.startupRequests())
+            permissionLauncher.launch(BlePermissions.startupRequests(needScan))
         }
     }
 

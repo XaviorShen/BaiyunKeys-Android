@@ -33,18 +33,35 @@ object BlePermissions {
      *
      * 通知权限只为小组件的无头开锁：进度和结果都靠通知回报，没有这个权限，
      * 点了小组件什么都不显示。
+     *
+     * [needScan] 为 false 时（库里全是真实 MAC 的门禁、或还没配置门禁）**不再申请定位权限**：
+     * 按真实 MAC 直连不需要它，只有扫描才需要（见 `ScanRequirement`）。
+     * Android 12 起 `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` 同属「附近设备」一组，
+     * 连接本身要用 CONNECT，所以 31+ 仍然一起申请。
      */
-    fun startupRequests(): Array<String> {
+    fun startupRequests(needScan: Boolean = true): Array<String> {
         val notifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             emptyArray()
         }
-        return required() + notifications
+        val bluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || needScan) {
+            required()
+        } else {
+            emptyArray()
+        }
+        return bluetooth + notifications
     }
 
     /** 冷启动时还有没有权限要申请：蓝牙权限，或通知权限。 */
-    fun startupMissing(context: Context): Boolean = !granted(context) || !notificationsGranted(context)
+    fun startupMissing(context: Context, needScan: Boolean = true): Boolean {
+        val bluetoothMissing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || needScan) {
+            !granted(context)
+        } else {
+            false
+        }
+        return bluetoothMissing || !notificationsGranted(context)
+    }
 
     fun notificationsGranted(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
