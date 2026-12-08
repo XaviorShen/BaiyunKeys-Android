@@ -39,6 +39,8 @@ data class AppSettings(
 
     // 开锁行为
     val autoRetry: Boolean = false,
+    /** 是否把普通蓝牙信号（iBeacon 格式）也当作门锁线索；默认开，找不到门锁时可关。 */
+    val trustBeaconHints: Boolean = true,
     val autoRetryCount: Int = 3,
     val scanTimeoutSeconds: Int = 10,
     val saveHistory: Boolean = true,
@@ -132,6 +134,7 @@ data class AppSettings(
             scanTimeoutMs = safe.scanTimeoutSeconds * 1000L,
             scanFilter = scanFilter,
             silent = silent,
+            trustBeaconHints = safe.trustBeaconHints,
         )
     }
 

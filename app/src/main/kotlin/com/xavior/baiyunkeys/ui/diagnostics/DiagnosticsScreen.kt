@@ -50,6 +50,7 @@ import com.baiyunkeys.core.protocol.BleProtocol
 import com.baiyunkeys.core.unlock.BleState
 import com.baiyunkeys.core.unlock.DeviceMatcher
 import com.baiyunkeys.core.unlock.LockAdvertisement
+import com.baiyunkeys.core.unlock.LockStrength
 import com.baiyunkeys.core.unlock.MatchTier
 import com.baiyunkeys.core.unlock.ScanHit
 import com.baiyunkeys.core.unlock.SettingsTarget
@@ -337,16 +338,19 @@ private fun DeviceRow(hit: ScanHit, matchLabel: String?, onBind: (() -> Unit)?) 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(hit.name ?: "（未命名）", color = palette.textPrimary, fontSize = 13.sp)
-                // 广告里带了白云门锁的厂商服务 UUID：不管名字在不在、地址对不对得上，它都是门锁
-                if (LockAdvertisement.isLock(hit)) {
+                // 分两档显示，用大白话：带厂家标识的是「门锁」；
+                // 只有普通蓝牙信号的是「可能是门锁」——后者在楼里到处都是，不能当真。
+                LockAdvertisement.strength(hit)?.let { strength ->
+                    val strong = strength == LockStrength.Strong
+                    val tint = if (strong) palette.brand else palette.textTertiary
                     Text(
-                        " 门锁",
-                        color = palette.brand,
+                        if (strong) " 门锁" else " 可能是门锁",
+                        color = tint,
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier
                             .padding(start = 4.dp)
-                            .border(1.dp, palette.brand, RoundedCornerShape(4.dp))
+                            .border(1.dp, tint, RoundedCornerShape(4.dp))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
@@ -417,7 +421,11 @@ private fun buildDiagnostics(
     hits.sortedByDescending { it.rssi }.forEach { hit ->
         val match = selected?.let { door -> DeviceMatcher.matchTier(hit, door)?.label ?: "✗" }.orEmpty()
         // 写明是靠什么认出来的：iBeacon 的误报面比服务 UUID 宽，贴到 issue 里时这个区别很有用
-        val lock = LockAdvertisement.reason(hit)?.let { "［门锁·$it］" } ?: ""
+        val lock = when (LockAdvertisement.strength(hit)) {
+            LockStrength.Strong -> "［门锁］"
+            LockStrength.Weak -> "［可能是门锁］"
+            null -> ""
+        }
         appendLine("- ${hit.name ?: "（未命名）"} | ${hit.deviceId} | RSSI ${hit.rssi} $lock$match")
     }
 }

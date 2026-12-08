@@ -56,7 +56,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         dataStore.edit { prefs ->
             prefs[KEY_HIDE_SENSITIVE] = next.hideSensitive
             prefs[KEY_HAPTICS] = next.haptics
-            prefs[KEY_AUTO_RETRY] = next.autoRetry
+            prefs[KEY_TRUST_BEACON_HINTS] = next.trustBeaconHints
+        prefs[KEY_AUTO_RETRY] = next.autoRetry
             prefs[KEY_AUTO_RETRY_COUNT] = next.autoRetryCount
             prefs[KEY_SCAN_TIMEOUT] = next.scanTimeoutSeconds
             prefs[KEY_SAVE_HISTORY] = next.saveHistory
@@ -103,6 +104,7 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
         return AppSettings(
             hideSensitive = this[KEY_HIDE_SENSITIVE] ?: defaults.hideSensitive,
             haptics = this[KEY_HAPTICS] ?: defaults.haptics,
+            trustBeaconHints = this[KEY_TRUST_BEACON_HINTS] ?: defaults.trustBeaconHints,
             autoRetry = this[KEY_AUTO_RETRY] ?: defaults.autoRetry,
             autoRetryCount = this[KEY_AUTO_RETRY_COUNT] ?: defaults.autoRetryCount,
             scanTimeoutSeconds = this[KEY_SCAN_TIMEOUT] ?: defaults.scanTimeoutSeconds,
@@ -136,7 +138,8 @@ class SettingsStore(context: Context, scope: CoroutineScope) {
     private companion object {
         val KEY_HIDE_SENSITIVE = booleanPreferencesKey("hideSensitive")
         val KEY_HAPTICS = booleanPreferencesKey("haptics")
-        val KEY_AUTO_RETRY = booleanPreferencesKey("autoRetryEnabled")
+        val KEY_TRUST_BEACON_HINTS = booleanPreferencesKey("trustBeaconHints")
+    val KEY_AUTO_RETRY = booleanPreferencesKey("autoRetryEnabled")
         val KEY_AUTO_RETRY_COUNT = intPreferencesKey("autoRetryCount")
         val KEY_SCAN_TIMEOUT = intPreferencesKey("scanTimeout")
         val KEY_SAVE_HISTORY = booleanPreferencesKey("saveHistory")

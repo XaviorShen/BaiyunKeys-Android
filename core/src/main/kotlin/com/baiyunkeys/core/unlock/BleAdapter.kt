@@ -18,9 +18,20 @@ enum class BleState {
     val isReady: Boolean get() = this == PoweredOn
 }
 
-/** 扫描时的服务过滤。前台不按服务过滤（不同门锁 UUID 不一致），后台才带已知 UUID。 */
-data class ScanFilter(val serviceUuids: List<UUID> = emptyList()) {
-    val isEmpty: Boolean get() = serviceUuids.isEmpty()
+/**
+ * 扫描时的过滤条件。
+ *
+ * - [serviceUuids]：只收广播里带这些服务 UUID 的设备。前台用来把范围收窄到本系列的门锁。
+ * - [deviceAddress]：只收这个蓝牙地址的设备。门禁填的是**真实 MAC** 时用它最准，
+ *   而且比服务过滤更省电——筛选在系统/驱动层就完成了。
+ *
+ * 两者都空表示不过滤（[None]）。
+ */
+data class ScanFilter(
+    val serviceUuids: List<UUID> = emptyList(),
+    val deviceAddress: String? = null,
+) {
+    val isEmpty: Boolean get() = serviceUuids.isEmpty() && deviceAddress.isNullOrBlank()
 
     companion object {
         val None = ScanFilter()

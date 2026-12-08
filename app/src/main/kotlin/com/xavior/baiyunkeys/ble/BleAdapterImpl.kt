@@ -145,7 +145,19 @@ class BleAdapterImpl(private val context: Context) : BleAdapter {
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .build()
 
-        val nativeFilters = filter.serviceUuids.map { uuid ->
+        // 地址过滤优先：门禁填了真实 MAC 时，让系统只上报这一台，既准又省电。
+        // 地址格式必须先归一化，否则 setDeviceAddress 会抛异常——所以这里再兜一次。
+        val addressFilter = filter.deviceAddress
+            ?.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+            ?.let {
+                listOf(
+                    android.bluetooth.le.ScanFilter.Builder()
+                        .setDeviceAddress(it)
+                        .build(),
+                )
+            }
+
+        val nativeFilters = addressFilter ?: filter.serviceUuids.map { uuid ->
             android.bluetooth.le.ScanFilter.Builder()
                 .setServiceUuid(android.os.ParcelUuid(uuid))
                 .build()

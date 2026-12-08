@@ -53,7 +53,7 @@ class UnlockOrchestratorDiagnosticsTest {
 
         assertFalse(result.success)
         assertTrue(result.message, result.message.contains("发现 3 台蓝牙设备"))
-        assertTrue(result.message, result.message.contains("没有一台与这条门禁匹配"))
+        assertTrue(result.message, result.message.contains("没有一台是这条门禁"))
     }
 
     @Test
@@ -63,7 +63,7 @@ class UnlockOrchestratorDiagnosticsTest {
         val result = r.orchestrator.unlockAny(listOf(door()), UnlockOptions(scanTimeoutMs = 100))
 
         assertFalse(result.success)
-        assertTrue(result.message, result.message.contains("候选里的任何一条门禁"))
+        assertTrue(result.message, result.message.contains("你列表里的门禁"))
         assertTrue(result.message, result.message.contains("发现 1 台蓝牙设备"))
     }
 

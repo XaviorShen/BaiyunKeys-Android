@@ -3,51 +3,72 @@ package com.baiyunkeys.core.unlock
 import com.baiyunkeys.core.hex.Hex
 import com.baiyunkeys.core.protocol.BleUuids
 
+/** 一条广播「是门锁」的可信程度。 */
+enum class LockStrength {
+    /**
+     * 强证据：广播里声明了本系列的厂商服务 UUID。
+     *
+     * 这两个 UUID 是厂商专属的，别的设备不会随便声明，所以基本不会认错。
+     */
+    Strong,
+
+    /**
+     * 弱证据：广播带 Apple（公司标识 `0x004C`）的厂商数据，也就是 iBeacon 格式。
+     *
+     * **这一类在真实环境里极其常见**：AirTag、查找网络、各类信标都符合。
+     * 实测一次 10 秒扫描里出现 5 台，所以它只能当作「可能是门锁」，
+     * 绝不能单独用来判定「这是你的门」。
+     */
+    Weak,
+}
+
 /**
- * 识别「一台广播设备是不是白云门锁」。
+ * 判断一段广播能不能当作「门锁线索」，以及这条线索有多可信。
  *
- * 两条判据，任一成立即视为门锁：
+ * 设计原则：**判据的可信度必须能被比较**。真实环境里「像门锁」的设备很多，
+ * 若把它们和真正带厂商标识的设备平等对待，后者会被噪声淹掉——
+ * 实测症状是「附近有 5 台白云门锁，分不清哪台」而其实一台门锁都没有。
  *
- * 1. **广告里声明了本系列的厂商服务 UUID**（[BleUuids.VENDOR_SERVICES]）。
- *    微信小程序版与网页版扫描时都按这两个 UUID 过滤并长期可用——说明正常广播的门锁普遍带它们。
- * 2. **广告里带 Apple（Company ID `0x004C`）的厂商数据**，即 iBeacon 格式。
- *    网页版 `transport.js` 的注释写明：「部分门禁待机广播里没有 Service UUID，只有 Apple iBeacon
- *    格式的 manufacturer data」，并为此专门加了这一条过滤器。这类门锁只靠判据 1 是认不出来的。
- *
- * 这条判据不依赖门禁的 MAC（真实与否都不影响）、不依赖广播名，所以恰好补上
- * issue #5 的缺口：MAC 是按蓝牙名反推的 `00:0X:`、广播里又没有可匹配的名字时，
- * 这是仅剩的能认出「它是门锁」的信号。
- *
- * **判据 2 的误报面比判据 1 宽**（附近任何 iBeacon 信标都满足），所以它只在
- * 「附近仅此一台」且「这条门禁的地址本来就不可靠」时才会被用来连接——见
- * [UnlockOrchestrator] 的 `lockCandidateFor`。两台以上一律拒绝，不会猜。
+ * 所以调用方要按 [LockStrength] 排序：有 [LockStrength.Strong] 就只在强证据里挑，
+ * 弱证据只在没有强证据、且恰好一台时才用（是否启用还受设置开关控制）。
  */
 object LockAdvertisement {
 
-    /** Apple 的蓝牙公司标识（iBeacon 的 manufacturer data 以它开头）。 */
+    /** Apple 的蓝牙公司标识（iBeacon 的厂商数据以它开头，小端）。 */
     private const val APPLE_COMPANY_ID = 0x004C
 
     fun hasVendorService(hit: ScanHit): Boolean = hit.serviceUuids.any { it in BleUuids.VENDOR_SERVICES }
 
     /** 厂商数据以 Apple 公司标识开头（小端），即 iBeacon 格式。 */
-    fun isIBeacon(hit: ScanHit): Boolean {
+    fun isBeacon(hit: ScanHit): Boolean {
         val data = hit.manufacturerData ?: return false
         if (data.size < 2) return false
         val companyId = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
         return companyId == APPLE_COMPANY_ID
     }
 
-    /** 广告像白云门锁：带厂商服务 UUID，或是 iBeacon 格式的厂商数据。 */
-    fun isLock(hit: ScanHit): Boolean = hasVendorService(hit) || isIBeacon(hit)
-
-    /** 诊断用的判定依据；不是门锁时返回 null。 */
-    fun reason(hit: ScanHit): String? = when {
-        hasVendorService(hit) -> "服务 UUID"
-        isIBeacon(hit) -> "iBeacon"
+    /** 这条广播作为门锁线索的可信度；不是线索时返回 null。 */
+    fun strength(hit: ScanHit): LockStrength? = when {
+        hasVendorService(hit) -> LockStrength.Strong
+        isBeacon(hit) -> LockStrength.Weak
         else -> null
     }
 
-    /** 厂商数据的 hex（诊断面板显示用），没有时返回空串。 */
+    /**
+     * 这条广播像不像门锁。
+     *
+     * **只能用于界面显示与诊断**，不能拿来决定连哪台——那必须比较 [strength]。
+     */
+    fun looksLikeLock(hit: ScanHit): Boolean = strength(hit) != null
+
+    /** 给用户看的说明，用大白话：不出现 UUID、iBeacon 这类词。 */
+    fun describe(hit: ScanHit): String? = when (strength(hit)) {
+        LockStrength.Strong -> "厂家标识"
+        LockStrength.Weak -> "普通蓝牙信号"
+        null -> null
+    }
+
+    /** 厂商数据的 hex（诊断复制用）。 */
     fun manufacturerDataHex(hit: ScanHit): String =
         hit.manufacturerData?.let(Hex::hexFromBytes).orEmpty()
 }

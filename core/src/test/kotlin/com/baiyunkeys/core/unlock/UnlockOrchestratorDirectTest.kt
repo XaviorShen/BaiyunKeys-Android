@@ -106,9 +106,9 @@ class UnlockOrchestratorDirectTest {
         val result = r.orchestrator.unlock(door())
 
         assertTrue(result.message, result.success)
-        // 一次直连失败 + 两段扫描（过滤段看不到无服务 UUID 的设备，回退段）后连上
+        // 一次直连失败 + 一段扫描（真实地址：探路直接按地址筛，一次命中）后连上
         assertEquals(listOf(realMac, realMac), r.adapter.connectedTo)
-        assertEquals(2, r.adapter.scanCalls)
+        assertEquals(1, r.adapter.scanCalls)
         assertTrue(r.orchestrator.logs.value.any { it.text.contains("改为扫描") })
     }
 
@@ -127,8 +127,8 @@ class UnlockOrchestratorDirectTest {
         val result = r.orchestrator.unlock(door(), UnlockOptions(autoRetry = true, autoRetryCount = 2))
 
         assertFalse(result.success)
-        // 每轮尝试两段扫描：第一次尝试 2 段 + 第二次尝试 2 段
-        assertEquals(4, r.adapter.scanCalls)
+        // 真实地址下每轮尝试只需一段扫描：两次尝试 = 2
+        assertEquals(2, r.adapter.scanCalls)
         // 第一次尝试：直连失败 1 次 + 扫描连上 1 次；第二次尝试：只有扫描连上 1 次
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
@@ -141,7 +141,7 @@ class UnlockOrchestratorDirectTest {
         assertTrue(r.orchestrator.unlock(door()).success) // 第一次：直连失败 → 两段扫描后连上
         assertTrue(r.orchestrator.unlock(door(cached = realMac)).success) // 冷却期内：不再先直连
 
-        assertEquals(4, r.adapter.scanCalls)
+        assertEquals(2, r.adapter.scanCalls)
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
 
@@ -168,13 +168,13 @@ class UnlockOrchestratorDirectTest {
         val r = build(hits = listOf(hit()), configure = { it.directUnsupported = setOf(realMac) })
 
         assertTrue(r.orchestrator.unlock(door()).success) // 标记为不支持直连
-        assertEquals(2, r.adapter.scanCalls) // 第一次解锁的两段扫描
+        assertEquals(1, r.adapter.scanCalls) // 第一次解锁的一段扫描
 
         r.adapter.directUnsupported = emptySet() // 门锁恢复支持直连
         r.clock.nowMillis += UnlockOrchestrator.DIRECT_RETRY_COOLDOWN_MS + 1
         assertTrue(r.orchestrator.unlock(door()).success) // 冷却期过后重新直连
 
-        assertEquals(2, r.adapter.scanCalls) // 第二次直连成功，没有再扫描
+        assertEquals(1, r.adapter.scanCalls) // 第二次直连成功，没有再扫描
         assertEquals(listOf(realMac, realMac, realMac), r.adapter.connectedTo)
     }
 

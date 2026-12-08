@@ -11,6 +11,13 @@ data class UnlockOptions(
     val scanFilter: ScanFilter = ScanFilter.None,
     /** 静默模式：失败不写历史、不震动、不落到 Failure 阶段。 */
     val silent: Boolean = false,
+    /**
+     * 是否把「普通蓝牙信号」（iBeacon 格式的广播）也当作门锁线索。
+     *
+     * 这类广播在真实环境里极多（信标、防丢器都算），所以只作为**弱线索**：
+     * 仅在没有更强线索、且恰好只有一台时才用。默认开启；关掉后完全不看它们。
+     */
+    val trustBeaconHints: Boolean = true,
 ) {
     val maxAttempts: Int get() = if (autoRetry) maxOf(1, autoRetryCount) else 1
 }

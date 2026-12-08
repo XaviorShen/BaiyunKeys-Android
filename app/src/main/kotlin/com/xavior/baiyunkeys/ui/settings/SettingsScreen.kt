@@ -72,6 +72,13 @@ fun SettingsScreen(
                 checked = settings.autoRetry,
                 onCheckedChange = { onChange(settings.copy(autoRetry = it)) },
             )
+            ToggleRow(
+                title = "把普通蓝牙信号也当作门锁线索",
+                subtitle = "有些门锁平时只发很普通的蓝牙信号，别的设备也会发。" +
+                    "打开后会试着连它；找不到门锁时可以关掉再试一次",
+                checked = settings.trustBeaconHints,
+                onCheckedChange = { onChange(settings.copy(trustBeaconHints = it)) },
+            )
             StepperRow(
                 title = "重试次数",
                 subtitle = "仅在开启自动重试时生效",

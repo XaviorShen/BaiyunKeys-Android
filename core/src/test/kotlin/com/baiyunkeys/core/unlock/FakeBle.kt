@@ -127,7 +127,11 @@ class FakeBleAdapter(
         scanCalls++
         scanError?.let { throw it }
         for (hit in hits) {
-            // 模拟真实栈的过滤行为：按服务 UUID 过滤时，只有广告里带这些 UUID 的设备会被上报
+            // 模拟真实栈的过滤行为：按地址过滤时只上报那一台；按服务 UUID 过滤时只上报带这些 UUID 的
+            val addressOk = filter.deviceAddress
+                ?.let { it.equals(hit.deviceId, ignoreCase = true) }
+                ?: true
+            if (!addressOk) continue
             if (filter.serviceUuids.isNotEmpty() &&
                 hit.serviceUuids.none { it in filter.serviceUuids }
             ) {
