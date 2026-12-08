@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.baiyunkeys.core.hex.Hex
 import com.baiyunkeys.core.model.DoorConfig
 import com.baiyunkeys.core.model.MacOrigin
@@ -51,6 +54,7 @@ import com.baiyunkeys.core.unlock.MatchTier
 import com.baiyunkeys.core.unlock.ScanHit
 import com.baiyunkeys.core.unlock.SettingsTarget
 import com.xavior.baiyunkeys.App
+import com.xavior.baiyunkeys.diagnostics.ExitHistory
 import com.xavior.baiyunkeys.permissions.BlePermissions
 import com.xavior.baiyunkeys.ui.components.BaiyunCard
 import com.xavior.baiyunkeys.ui.components.CardHeader
@@ -88,6 +92,12 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     val hits = remember { mutableStateMapOf<String, ScanHit>() }
     var bindTarget by remember { mutableStateOf<ScanHit?>(null) }
+
+    // 系统记的退出原因：读堆栈要碰 I/O，进页面时在后台取一次，复制时直接用
+    var exitSummary by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context) {
+        exitSummary = withContext(Dispatchers.IO) { ExitHistory.summary(context) }
+    }
 
     // 定位开关和权限会跟着系统设置变：进这一页、回到这一页、每次扫描前都重新读一遍
     var environment by remember { mutableStateOf(readEnvironment(context)) }
@@ -142,7 +152,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     }
 
     fun copyDiagnostics() {
-        val text = buildDiagnostics(bleState, environment, selected, hits.values)
+        val text = buildDiagnostics(bleState, environment, selected, hits.values, exitSummary.orEmpty())
         message = if (clipboard("白云钥匙诊断", text)) {
             "诊断信息已复制（${hits.size} 台设备），可以贴到 issue 里"
         } else {
@@ -382,12 +392,13 @@ private fun readEnvironment(context: Context): Environment = Environment(
     permissionGranted = BlePermissions.granted(context),
 )
 
-/** 复制出去的诊断文本：运行环境 + 全部发现的设备（不受列表条数限制）。 */
+/** 复制出去的诊断文本：运行环境 + 系统记录的退出原因 + 全部发现的设备（不受列表条数限制）。 */
 private fun buildDiagnostics(
     bleState: BleState,
     environment: Environment,
     selected: DoorConfig?,
     hits: Collection<ScanHit>,
+    exitSummary: String,
 ): String = buildString {
     appendLine("白云钥匙 · 扫描与诊断")
     appendLine("Android：${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）")
@@ -401,6 +412,7 @@ private fun buildDiagnostics(
             appendLine("  MAC 是按蓝牙名反推的，不是真实地址")
         }
     }
+    append(exitSummary)
     appendLine("发现 ${hits.size} 台设备：")
     hits.sortedByDescending { it.rssi }.forEach { hit ->
         val match = selected?.let { door -> DeviceMatcher.matchTier(hit, door)?.label ?: "✗" }.orEmpty()
