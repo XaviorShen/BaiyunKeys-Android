@@ -86,6 +86,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
     val bleState by container.ble.state.collectAsState()
     val doorState by container.doors.state.collectAsState()
+    val settings by container.settings.settings.collectAsState()
     val selected = doorState.current
 
     var scanning by remember { mutableStateOf(false) }
@@ -153,7 +154,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     }
 
     fun copyDiagnostics() {
-        val text = buildDiagnostics(bleState, environment, selected, hits.values, exitSummary.orEmpty())
+        val text = buildDiagnostics(bleState, environment, selected, hits.values, exitSummary.orEmpty(), settings.trustBeaconHints)
         message = if (clipboard("白云钥匙诊断", text)) {
             "诊断信息已复制（${hits.size} 台设备），可以贴到 issue 里"
         } else {
@@ -266,6 +267,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         // 没选门禁时不显示匹配结果，免得整列的 ✗ 像出了问题
                         matchLabel = selected?.let { door -> DeviceMatcher.matchTier(hit, door)?.label ?: "✗" },
                         onBind = if (selected != null) ({ bindTarget = hit }) else null,
+                        trustBeaconHints = settings.trustBeaconHints,
                     )
                 }
                 if (shown.size > MAX_ROWS) {
@@ -329,7 +331,12 @@ private fun InfoRow(label: String, value: String) {
 
 /** 一台被发现的外设：名字、地址、信号强度，以及对当前门禁的匹配结果。 */
 @Composable
-private fun DeviceRow(hit: ScanHit, matchLabel: String?, onBind: (() -> Unit)?) {
+private fun DeviceRow(
+    hit: ScanHit,
+    matchLabel: String?,
+    onBind: (() -> Unit)?,
+    trustBeaconHints: Boolean,
+) {
     val palette = LocalBaiyunPalette.current
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -340,19 +347,23 @@ private fun DeviceRow(hit: ScanHit, matchLabel: String?, onBind: (() -> Unit)?) 
                 Text(hit.name ?: "（未命名）", color = palette.textPrimary, fontSize = 13.sp)
                 // 分两档显示，用大白话：带厂家标识的是「门锁」；
                 // 只有普通蓝牙信号的是「可能是门锁」——后者在楼里到处都是，不能当真。
-                LockAdvertisement.strength(hit)?.let { strength ->
-                    val strong = strength == LockStrength.Strong
-                    val tint = if (strong) palette.brand else palette.textTertiary
-                    Text(
-                        if (strong) " 门锁" else " 可能是门锁",
-                        color = tint,
-                        fontSize = 10.sp,
-                        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier
-                            .padding(start = 4.dp)
-                            .border(1.dp, tint, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                    )
+                // 关掉「把普通蓝牙信号也当作门锁线索」后不再显示弱标签：
+                // 开关的承诺必须兑现，否则用户关了它仍看到「可能是门锁」，会以为没生效。
+                LockAdvertisement.strength(hit)
+                    ?.takeIf { it == LockStrength.Strong || trustBeaconHints }
+                    ?.let { strength ->
+                        val strong = strength == LockStrength.Strong
+                        val tint = if (strong) palette.brand else palette.textTertiary
+                        Text(
+                            if (strong) " 门锁" else " 可能是门锁",
+                            color = tint,
+                            fontSize = 10.sp,
+                            fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .border(1.dp, tint, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
                 }
             }
             Text("${hit.deviceId}   RSSI ${hit.rssi}", color = palette.textTertiary, fontSize = 11.sp)
@@ -403,6 +414,7 @@ private fun buildDiagnostics(
     selected: DoorConfig?,
     hits: Collection<ScanHit>,
     exitSummary: String,
+    trustBeaconHints: Boolean,
 ): String = buildString {
     appendLine("白云钥匙 · 扫描与诊断")
     appendLine("Android：${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）")
@@ -423,7 +435,7 @@ private fun buildDiagnostics(
         // 写明是靠什么认出来的：iBeacon 的误报面比服务 UUID 宽，贴到 issue 里时这个区别很有用
         val lock = when (LockAdvertisement.strength(hit)) {
             LockStrength.Strong -> "［门锁］"
-            LockStrength.Weak -> "［可能是门锁］"
+            LockStrength.Weak -> if (trustBeaconHints) "［可能是门锁］" else ""
             null -> ""
         }
         appendLine("- ${hit.name ?: "（未命名）"} | ${hit.deviceId} | RSSI ${hit.rssi} $lock$match")
