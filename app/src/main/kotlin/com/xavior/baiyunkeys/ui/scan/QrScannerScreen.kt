@@ -91,7 +91,7 @@ fun QrScannerScreen(
 
         if (!granted) {
             Text(
-                "需要相机权限才能扫码。也可以回到「传输 → 文本」直接粘贴。",
+                "需要相机权限才能扫码。也可以返回「导入 / 导出」用「从相册选图」或文本粘贴。",
                 color = palette.textSecondary,
                 fontSize = 12.sp,
             )

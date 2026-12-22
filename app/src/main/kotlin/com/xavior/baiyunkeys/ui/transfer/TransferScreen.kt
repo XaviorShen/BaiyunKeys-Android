@@ -1,5 +1,8 @@
 package com.xavior.baiyunkeys.ui.transfer
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +47,7 @@ import com.baiyunkeys.core.model.MacOrigin
 import com.baiyunkeys.core.text.DoorTextExporter
 import com.baiyunkeys.core.text.DoorTextParser
 import com.xavior.baiyunkeys.qr.QrCodec
+import com.xavior.baiyunkeys.qr.QrImageDecoder
 import com.xavior.baiyunkeys.ui.components.BaiyunCard
 import com.xavior.baiyunkeys.ui.components.CardHeader
 import com.xavior.baiyunkeys.ui.components.FilledButton
@@ -67,6 +71,7 @@ fun TransferScreen(
     notice: String? = null,
     onImport: (List<DoorConfig>) -> Unit,
     onOpenScanner: () -> Unit,
+    onQrDecoded: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalBaiyunPalette.current
@@ -75,6 +80,26 @@ fun TransferScreen(
     val scope = rememberCoroutineScope()
     var pasted by remember { mutableStateOf("") }
     val parsed = remember(pasted) { DoorTextParser.parse(pasted) }
+    var galleryBusy by remember { mutableStateOf(false) }
+    var galleryError by remember { mutableStateOf<String?>(null) }
+
+    // 系统照片选择器：只回传用户选中的那一张图片的临时 URI，不申请任何相册/存储权限。
+    val pickQrImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            galleryError = null
+            galleryBusy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { QrImageDecoder.decode(context, uri) }
+                }
+                galleryBusy = false
+                result.getOrNull()?.let { onQrDecoded(it) }
+                    ?: run { galleryError = "没识别到二维码，换张清晰的图片，或改用文本粘贴" }
+            }
+        }
+    }
 
     fun copyToClipboard(text: String) {
         scope.launch {
@@ -118,7 +143,24 @@ fun TransferScreen(
                     tint = palette.info,
                 )
                 QuietButton(title = "扫码导入", onClick = onOpenScanner)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(
+                    title = if (galleryBusy) "正在识别…" else "从相册选图",
+                    onClick = {
+                        galleryError = null
+                        pickQrImage.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                    enabled = !galleryBusy,
+                )
                 QuietButton(title = "清空", onClick = { pasted = "" }, enabled = pasted.isNotEmpty())
+            }
+
+            galleryError?.let { text ->
+                Text(text, color = palette.danger, fontSize = 12.sp)
             }
 
             OutlinedTextField(

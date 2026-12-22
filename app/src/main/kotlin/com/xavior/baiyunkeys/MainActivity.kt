@@ -379,6 +379,18 @@ private fun MainContent(container: AppContainer, settings: AppSettings) {
         onCheckUpdate = { container.update.checkManually() },
     )
 
+    // 相机扫码与相册选图共用同一条解析 / 合并路径。
+    val handleQrDecoded: (String) -> Unit = { text ->
+        val parsed = com.baiyunkeys.core.text.DoorTextParser.parse(text)
+        if (parsed.isNotEmpty()) {
+            container.doors.merge(parsed)
+            transferNotice = MacOrigin.importNotice(parsed)
+        } else {
+            transferNotice = "没识别到完整条目（MAC 与 Key 都得有），可以回到搬运页粘贴文本再试"
+        }
+        route = Route.Transfer
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f)) {
             val currentRoute = route
@@ -404,6 +416,7 @@ private fun MainContent(container: AppContainer, settings: AppSettings) {
                             notice = transferNotice,
                             onImport = { parsed -> container.doors.merge(parsed) },
                             onOpenScanner = { route = Route.QrScan },
+                            onQrDecoded = handleQrDecoded,
                             onBack = {
                                 transferNotice = null
                                 route = null
@@ -420,16 +433,7 @@ private fun MainContent(container: AppContainer, settings: AppSettings) {
                     Route.Diagnostics -> DiagnosticsScreen(onBack = { route = null })
 
                     Route.QrScan -> QrScannerScreen(
-                        onResult = { text ->
-                            val parsed = com.baiyunkeys.core.text.DoorTextParser.parse(text)
-                            if (parsed.isNotEmpty()) {
-                                container.doors.merge(parsed)
-                                transferNotice = MacOrigin.importNotice(parsed)
-                            } else {
-                                transferNotice = "没识别到完整条目（MAC 与 Key 都得有），可以回到搬运页粘贴文本再试"
-                            }
-                            route = Route.Transfer
-                        },
+                        onResult = handleQrDecoded,
                         onBack = { route = null },
                     )
                 }
