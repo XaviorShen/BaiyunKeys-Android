@@ -47,8 +47,8 @@ android {
         // 28 只是少一个 foregroundServiceType 属性（29 才引入，低版本自动忽略）。
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.2.2"
+        versionCode = 9
+        versionName = "1.3.0"
     }
 
     signingConfigs {
